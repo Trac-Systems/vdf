@@ -52,3 +52,17 @@ jobs:
           node-version: 20
       - run: npm i
       - run: npm run test
+  required-check:
+    # The main branch ruleset requires this exact check name.
+    name: build/test
+    needs: [build, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful build and tests
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "build=$BUILD_RESULT, test=$TEST_RESULT"
+          test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success

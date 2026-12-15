@@ -22,7 +22,8 @@
   "scripts": {
     "build": "make",
     "clean": "make clean",
-    "test": "node test/vdf.test.js && node test/vdf-esm.test.mjs && node test/progress.test.mjs && node vdf-src/scripts/verify-wasm-large-l-vectors.mjs dist/wasm/vdf.mjs dist/wasm/vdf.js",
+    "test": "node --test test/*.test.js test/*.test.mjs && node vdf-src/scripts/verify-wasm-large-l-vectors.mjs dist/wasm/vdf.mjs dist/wasm/vdf.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=dist/wasm/vdf.js --test-coverage-include=dist/wasm/vdf.mjs test/*.test.js test/*.test.mjs",
     "prepack": "npm run build",
     "bench": "node test/bench.js"
   },
