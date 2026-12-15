@@ -15,7 +15,7 @@
 import createVdfWasmModule from './internal/vdf-wasm.js';
 import b4a from 'b4a';
 
-let vdfWasm;
+let wasmPromise;
 
 async function ensureCrypto() {
   if (
@@ -68,20 +68,35 @@ function readLastError(module) {
   );
 }
 
+// A thrown WASM call can leave the instance unusable. Keep normal VDF return
+// codes and JS observer errors outside this boundary.
+function callWasm(call) {
+  try {
+    return call();
+  } catch (error) {
+    wasmPromise = undefined;
+    throw error;
+  }
+}
+
 function withBytes(module, bytes, fn) {
   const buffer = b4a.from(bytes);
-  const ptr = module._vdf_alloc(buffer.length);
-  module.HEAPU8.set(buffer, ptr);
+  const ptr = callWasm(() => {
+    const address = module._vdf_alloc(buffer.length);
+    module.HEAPU8.set(buffer, address);
+    return address;
+  });
   try {
     return fn(ptr, buffer.length);
   } finally {
-    module._vdf_dealloc(ptr, buffer.length);
+    // Never re-enter a trapped instance during cleanup or mask its error.
+    if (wasmPromise) callWasm(() => module._vdf_dealloc(ptr, buffer.length));
   }
 }
 
 function assertOk(module, code) {
   if (code < 0) {
-    throw new Error(readLastError(module) || `VDF call failed with code ${code}`);
+    throw new Error(callWasm(() => readLastError(module)) || `VDF call failed with code ${code}`);
   }
 }
 
@@ -90,7 +105,7 @@ const SOLVE_PHASES = [
   'challenge-prime', 'proof-setup', 'proof-blocks', 'proof-aggregation', 'serialization',
 ];
 
-function solve(module, fn, challenge, difficulty, discriminantSizeBits, options = {}) {
+function solve(module, challenge, difficulty, discriminantSizeBits, options = {}) {
   if (options === null || typeof options !== 'object') {
     throw new TypeError('solve options must be an object');
   }
@@ -98,6 +113,7 @@ function solve(module, fn, challenge, difficulty, discriminantSizeBits, options 
   if (onProgress !== undefined && typeof onProgress !== 'function') {
     throw new TypeError('onProgress must be a function');
   }
+  let fn = module._vdf_solve_wesolowski;
   let observerFailed = false;
   let observerError;
   if (onProgress) {
@@ -120,9 +136,9 @@ function solve(module, fn, challenge, difficulty, discriminantSizeBits, options 
   try {
     const [lo, hi] = splitU64(difficulty);
     const proof = withBytes(module, challenge, (challengePtr, challengeLen) => {
-      const code = fn(challengePtr, challengeLen, lo, hi, discriminantSizeBits);
+      const code = callWasm(() => fn(challengePtr, challengeLen, lo, hi, discriminantSizeBits));
       assertOk(module, code);
-      return readLastResult(module);
+      return callWasm(() => readLastResult(module));
     });
     if (observerFailed) throw observerError;
     return proof;
@@ -131,51 +147,46 @@ function solve(module, fn, challenge, difficulty, discriminantSizeBits, options 
   }
 }
 
-function verify(module, fn, challenge, difficulty, proof, discriminantSizeBits) {
+function verify(module, challenge, difficulty, proof, discriminantSizeBits) {
   const [lo, hi] = splitU64(difficulty);
   return withBytes(module, challenge, (challengePtr, challengeLen) =>
     withBytes(module, proof, (proofPtr, proofLen) => {
-      const code = fn(challengePtr, challengeLen, lo, hi, proofPtr, proofLen, discriminantSizeBits);
+      const code = callWasm(() => module._vdf_verify_wesolowski(
+        challengePtr, challengeLen, lo, hi, proofPtr, proofLen, discriminantSizeBits,
+      ));
       assertOk(module, code);
       return code === 1;
     }),
   );
 }
 
-async function loadVdfWasm(options = {}) {
+async function loadVdfWasm() {
   await ensureCrypto();
-  const module = await createVdfWasmModule({ noInitialRun: true, ...options });
-  return {
-    module,
-    solveWesolowski(challenge, difficulty, discriminantSizeBits, options) {
-      return solve(module, module._vdf_solve_wesolowski, challenge, difficulty, discriminantSizeBits, options);
-    },
-    verifyWesolowski(challenge, difficulty, proof, discriminantSizeBits) {
-      return verify(
-        module,
-        module._vdf_verify_wesolowski,
-        challenge,
-        difficulty,
-        proof,
-        discriminantSizeBits,
-      );
-    },
-  };
+  return createVdfWasmModule({ noInitialRun: true });
 }
 
-async function getVdfWasm() {
-  if (!vdfWasm) {
-    vdfWasm = loadVdfWasm();
+async function withVdfWasm(operation) {
+  for (;;) {
+    if (!wasmPromise) wasmPromise = loadVdfWasm();
+    const pending = wasmPromise;
+    let module;
+    try {
+      module = await pending;
+    } catch (error) {
+      if (wasmPromise === pending) wasmPromise = undefined;
+      throw error;
+    }
+
+    // Another caller may have trapped while we awaited the same instance.
+    // Only callers that haven't entered WASM yet can switch to a new one.
+    if (wasmPromise === pending) return operation(module);
   }
-  return vdfWasm;
 }
 
 export async function solveWesolowski(challenge, difficulty, discriminantSizeBits, options) {
-  const vdf = await getVdfWasm();
-  return vdf.solveWesolowski(challenge, difficulty, discriminantSizeBits, options);
+  return withVdfWasm(module => solve(module, challenge, difficulty, discriminantSizeBits, options));
 }
 
 export async function verifyWesolowski(challenge, difficulty, proof, discriminantSizeBits) {
-  const vdf = await getVdfWasm();
-  return vdf.verifyWesolowski(challenge, difficulty, proof, discriminantSizeBits);
+  return withVdfWasm(module => verify(module, challenge, difficulty, proof, discriminantSizeBits));
 }

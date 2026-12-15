@@ -19,6 +19,11 @@ const proof = await solveWesolowski(challenge, difficulty, discriminantSizeBits)
 const ok = await verifyWesolowski(challenge, difficulty, proof, discriminantSizeBits);
 ```
 
+An invalid proof returns `false`. If a WASM call throws, the operation rejects
+with the original error and the library discards that instance. The next solve
+or verification automatically loads a fresh instance. The library never retries
+the failed operation.
+
 ## Test
 
 ```sh
