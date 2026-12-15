@@ -56,11 +56,7 @@ wasm: $(MP_WASM_LIB) src/index.js src/index.mjs src/progress-library.js
 	cp src/index.mjs $(DIST_MJS)
 
 test: wasm
-	node test/vdf.test.js
-	node test/vdf-esm.test.mjs
-	node test/recovery.test.mjs
-	node test/progress.test.mjs
-	node vdf-src/scripts/verify-wasm-large-l-vectors.mjs $(DIST_MJS) $(DIST_JS)
+	npm test
 
 bench: wasm
 	node test/bench.js

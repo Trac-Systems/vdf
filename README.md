@@ -30,7 +30,13 @@ the failed operation.
 npm run test
 ```
 
-The test suite checks both CommonJS and ESM entrypoints.
+The test suite checks both CommonJS and ESM entrypoints, including proof
+vectors, memory handling and recovery after simulated WASM failures.
+
+After building, run `npm run test:coverage` with Node.js 24 to measure line,
+branch and function coverage in the two JavaScript wrappers. The report
+excludes the generated WASM runtime and Rust code. Use `npm test` to run the
+full suite, including the native proof vectors.
 
 ## Benchmark
 
